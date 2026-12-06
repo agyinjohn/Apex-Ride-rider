@@ -180,3 +180,19 @@ String blockerMessage(String code) => switch (code) {
       'COMMISSION_OWED' => 'Pay the Apex fees you owe from cash trips',
       _ => code,
     };
+
+/// One in-trip chat message. [mine] is true for messages this driver sent.
+class ChatMessage {
+  ChatMessage.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String,
+        tripId = j['tripId'] as String,
+        body = (j['body'] as String?) ?? '',
+        mine = j['mine'] == true,
+        readAt = DateTime.tryParse((j['readAt'] as String?) ?? ''),
+        createdAt = DateTime.tryParse((j['createdAt'] as String?) ?? '')?.toLocal() ?? DateTime.now();
+
+  final String id, tripId, body;
+  final bool mine;
+  DateTime? readAt;
+  final DateTime createdAt;
+}

@@ -44,6 +44,21 @@ class DriverState extends ChangeNotifier {
   String? signedOutReason;
 
   io.Socket? _socket;
+
+  final _chat = StreamController<Map<String, dynamic>>.broadcast();
+  final _chatReads = StreamController<Map<String, dynamic>>.broadcast();
+
+  /// Chat messages on the current trip, from either side.
+  Stream<Map<String, dynamic>> get chatMessages => _chat.stream;
+
+  /// The passenger read messages: `{tripId, ids}`.
+  Stream<Map<String, dynamic>> get chatReads => _chatReads.stream;
+
+  /// Passenger messages on the current trip not yet seen.
+  int chatUnread = 0;
+
+  /// The trip whose chat is on screen; its messages do not count as unread.
+  String? chatOpenFor;
   StreamSubscription<Position>? _gps;
   Timer? _heartbeat;
   bool _endingSession = false;
@@ -238,6 +253,19 @@ class DriverState extends ChangeNotifier {
     });
     // A fee payment was confirmed (the pay sheet says thank you; this updates the balance anywhere).
     s.on('wallet:updated', (_) => refreshProfile().catchError((_) {}));
+    s.on('trip:message', (d) {
+      if (d is! Map) return;
+      final m = Map<String, dynamic>.from(d);
+      _chat.add(m);
+      if (m['mine'] != true && m['tripId'] == trip?.id && chatOpenFor != trip?.id) {
+        chatUnread++;
+        HapticFeedback.lightImpact();
+        notifyListeners();
+      }
+    });
+    s.on('trip:messages_read', (d) {
+      if (d is Map) _chatReads.add(Map<String, dynamic>.from(d));
+    });
     s.on('trip:updated', (d) {
       if (d is! Map) return;
       try {
@@ -252,10 +280,24 @@ class DriverState extends ChangeNotifier {
 
   void _applyTrip(DriverTrip t) {
     if (trip?.id == t.id || t.isActive) {
+      final isNew = trip?.id != t.id;
       trip = t;
+      if (isNew) {
+        chatUnread = 0;
+        if (t.isActive) _loadChatUnread(t.id);
+      }
       if (!t.isActive && offer?.tripId == t.id) offer = null;
       notifyListeners();
     }
+  }
+
+  Future<void> _loadChatUnread(String tripId) async {
+    try {
+      final list = await api.get('/trips/$tripId/messages') as List;
+      if (trip?.id != tripId || chatOpenFor == tripId) return;
+      chatUnread = list.where((m) => m['mine'] != true && m['readAt'] == null).length;
+      notifyListeners();
+    } catch (_) {}
   }
 
   /// Re-reads the active trip and profile from the server.
@@ -519,6 +561,8 @@ class DriverState extends ChangeNotifier {
     _lifecycle?.dispose();
     _stopStreaming();
     _socket?.dispose();
+    _chat.close();
+    _chatReads.close();
     super.dispose();
   }
 }

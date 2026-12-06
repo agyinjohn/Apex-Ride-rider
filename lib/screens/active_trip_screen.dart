@@ -12,6 +12,7 @@ import '../core/driver_state.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'chat_screen.dart';
 
 /// Drive to pickup, confirm arrival, start with the passenger's PIN, call at each stop, complete.
 class ActiveTripScreen extends StatefulWidget {
@@ -365,7 +366,17 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                     if (t.isDelivery && t.recipientName != null) _recipientCard(t),
                     const SizedBox(height: 8),
                     Row(children: [
-                      IconButton.filledTonal(onPressed: () => _call(s), icon: const Icon(Icons.call)),
+                      IconButton.filledTonal(onPressed: () => _call(s), icon: const Icon(Icons.call), tooltip: 'Call'),
+                      const SizedBox(width: 4),
+                      Badge(
+                        isLabelVisible: s.chatUnread > 0,
+                        label: Text('${s.chatUnread}'),
+                        child: IconButton.filledTonal(
+                          tooltip: 'Message ${t.isDelivery ? 'sender' : 'passenger'}',
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(trip: t))),
+                          icon: const Icon(Icons.chat_bubble_outline_rounded),
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: FilledButton(
