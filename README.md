@@ -17,6 +17,7 @@ Flutter app for Apex Ride drivers and couriers. Talks to [Apex-ride-backend](htt
 - Trip summary showing cash to collect, the Apex fee and your earnings
 - Earnings: today and the last 7 days, recent trips, and a wallet statement. A negative balance means fees owed from cash trips, shown against the limit at which trips pause
 - Pay Apex fees by MoMo or card (Paystack): all of it or part, with a note when a part payment is not enough to go online again. The balance updates as soon as the payment is confirmed
+- Cash out earnings from Wallet and MoMo trips to an MTN, Telecel or AirtelTigo MoMo wallet (Paystack Transfers): all or part, from GH₵10. A cash-out that fails comes back to the balance, with a notification either way
 - Push notifications for trip requests (ringing, high priority), cancellations, reassignments and payments. Opening the app from a trip request shows it with the time left to accept
 
 ## How it fits together
@@ -74,4 +75,5 @@ The contract test signs in as a seeded driver and a new passenger, then runs a f
 ## Production notes
 
 - Background location uses geolocator's built-in Android foreground service and iOS background updates. The setup script adds the permissions (including notifications on Android 13+) and the iOS `location` background mode. Ask drivers to exclude the app from battery optimisation on aggressive Android brands.
+- Cash-outs need Transfers turned on in Paystack with the transfer OTP off; see the backend README.
 - Paystack checkout opens in an in-app browser. For MoMo the driver approves a prompt on their phone; the sheet checks the payment every few seconds and the server also learns of it from Paystack's webhook.

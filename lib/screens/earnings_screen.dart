@@ -6,6 +6,7 @@ import '../core/driver_state.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'cash_out_sheet.dart';
 import 'pay_fees_sheet.dart';
 
 /// Today's and this week's earnings, recent trips, and the wallet: a negative balance is
@@ -158,6 +159,16 @@ class _EarningsScreenState extends State<EarningsScreen> {
             },
             icon: const Icon(Icons.payments_outlined),
             label: const Text('Pay fees'),
+          ),
+        ],
+        if (balance > 0) ...[
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () async {
+              if (await showCashOutSheet(context) == true && mounted) _load();
+            },
+            icon: const Icon(Icons.north_east),
+            label: const Text('Cash out to MoMo'),
           ),
         ],
       ]),

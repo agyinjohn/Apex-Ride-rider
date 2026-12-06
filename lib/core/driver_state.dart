@@ -310,6 +310,22 @@ class DriverState extends ChangeNotifier {
     return status;
   }
 
+  // ---------- cash-outs ----------
+
+  /// Available balance, MoMo account on file, minimum and recent cash-outs.
+  Future<Map<String, dynamic>> payoutOverview() async => Map<String, dynamic>.from(await api.get('/drivers/me/payouts'));
+
+  Future<Map<String, dynamic>> setPayoutAccount(String network, String number, String name) async =>
+      Map<String, dynamic>.from(await api.put('/drivers/me/payout-account', {'network': network, 'number': number, 'name': name}));
+
+  /// Sends [amount] pesewas to the driver's MoMo. Returns the updated overview; the newest
+  /// cash-out is PAID, or PENDING while Paystack finishes it.
+  Future<Map<String, dynamic>> requestPayout(int amount) async {
+    final res = Map<String, dynamic>.from(await api.post('/drivers/me/payouts', {'amount': amount}));
+    await refreshProfile();
+    return res;
+  }
+
   /// Development builds without Paystack: marks the payment as paid.
   Future<void> simulatePayment(String reference) async {
     await api.post('/payments/dev/confirm/$reference');
