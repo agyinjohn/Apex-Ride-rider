@@ -39,7 +39,17 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   }
 
   Future<void> _start(DriverState s) async {
-    final pin = await showDialog<String>(context: context, builder: (_) => const _PinDialog());
+    final delivery = s.trip?.isDelivery == true;
+    final pin = await showDialog<String>(
+      context: context,
+      builder: (_) => _PinDialog(
+        title: delivery ? 'Sender PIN' : 'Passenger PIN',
+        message: delivery
+            ? 'Ask the sender for the 4-digit PIN in their app when you collect the parcel.'
+            : 'Ask the passenger for the 4-digit PIN in their app.',
+        action: 'Start',
+      ),
+    );
     if (pin == null) return;
     await _run(() => s.tripAction('start', {'pin': pin}));
   }
@@ -59,9 +69,21 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       yes: 'Complete',
       no: 'Not yet',
     );
-    if (!ok) return;
+    if (!ok || !mounted) return;
+    String? code;
+    if (t.isDelivery) {
+      code = await showDialog<String>(
+        context: context,
+        builder: (_) => _PinDialog(
+          title: 'Drop-off code',
+          message: 'Ask ${t.recipientName ?? 'the recipient'} for the 4-digit code Apex texted them. Hand over the parcel only when it matches.',
+          action: 'Complete',
+        ),
+      );
+      if (code == null) return;
+    }
     await _run(() async {
-      await s.tripAction('complete');
+      await s.tripAction('complete', code == null ? null : {'pin': code});
       HapticFeedback.mediumImpact();
       setState(() => _completed = s.trip);
     });
@@ -189,13 +211,21 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     final who = t.isDelivery ? 'parcel from ${t.passengerName}' : t.passengerName;
     final (title, action, onAction) = switch (t.status) {
       'DRIVER_ASSIGNED' => ('Pick up $who', 'I have arrived', () => _run(() => s.tripAction('arrive'))),
-      'DRIVER_ARRIVED' => ('Waiting for ${t.passengerName}', 'Start trip', () => _start(s)),
+      'DRIVER_ARRIVED' => (
+          t.isDelivery ? 'Collect the parcel' : 'Waiting for ${t.passengerName}',
+          t.isDelivery ? 'Parcel collected' : 'Start trip',
+          () => _start(s),
+        ),
       _ when stop != null => (
           'Stop ${stop.seq} of ${t.stops.length}',
           'Arrived at stop',
           () => _run(() => s.reachStop(stop)),
         ),
-      _ => (t.isDelivery ? 'Deliver the parcel' : 'Drop off ${t.passengerName}', 'Complete trip', () => _complete(s, t)),
+      _ => (
+          t.isDelivery ? 'Deliver to ${t.recipientName ?? 'the recipient'}' : 'Drop off ${t.passengerName}',
+          t.isDelivery ? 'Complete delivery' : 'Complete trip',
+          () => _complete(s, t),
+        ),
     };
     final targetLabel = switch (t.status) {
       'IN_PROGRESS' when stop != null => 'Stop',
@@ -283,6 +313,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                           style: TextStyle(color: Colors.grey.shade600)),
                     if (t.status == 'DRIVER_ARRIVED')
                       Text('Ask for the 4-digit PIN shown in their app before you start.', style: TextStyle(color: Colors.grey.shade600)),
+                    if (t.isDelivery && t.recipientName != null) _recipientCard(t),
                     const SizedBox(height: 8),
                     Row(children: [
                       IconButton.filledTonal(onPressed: () => _call(s), icon: const Icon(Icons.call)),
@@ -309,6 +340,30 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       ),
     );
   }
+
+  /// Who gets the parcel, what it is, and a direct line to them.
+  Widget _recipientCard(DriverTrip t) => Container(
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        decoration: BoxDecoration(color: Colors.grey.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          const Icon(Icons.inventory_2_outlined),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('For ${t.recipientName}', style: const TextStyle(fontWeight: FontWeight.w700)),
+              if ((t.deliveryNote ?? '').isNotEmpty)
+                Text(t.deliveryNote!, maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.grey.shade700)),
+            ]),
+          ),
+          if (t.recipientPhone != null)
+            IconButton(
+              tooltip: 'Call ${t.recipientName}',
+              onPressed: () => launchUrl(Uri.parse('tel:${t.recipientPhone}')),
+              icon: const Icon(Icons.call_outlined),
+            ),
+        ]),
+      );
 
   /// The trip ended without being completed here: cancelled by the passenger, support,
   /// or reassigned because the phone lost contact.
@@ -391,7 +446,8 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
 }
 
 class _PinDialog extends StatefulWidget {
-  const _PinDialog();
+  const _PinDialog({required this.title, required this.message, required this.action});
+  final String title, message, action;
 
   @override
   State<_PinDialog> createState() => _PinDialogState();
@@ -412,9 +468,9 @@ class _PinDialogState extends State<_PinDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Passenger PIN'),
+        title: Text(widget.title),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Ask the passenger for the 4-digit PIN in their app.'),
+          Text(widget.message),
           const SizedBox(height: 12),
           TextField(
             controller: _ctrl,
@@ -430,7 +486,7 @@ class _PinDialogState extends State<_PinDialog> {
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          TextButton(onPressed: _submit, child: const Text('Start')),
+          TextButton(onPressed: _submit, child: Text(widget.action)),
         ],
       );
 }

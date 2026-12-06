@@ -85,6 +85,17 @@ void main() {
         contains('Phone died'));
   });
 
+  test('delivery recipient details are parsed; rides have none', () {
+    final t = DriverTrip.fromJson({
+      ...tripJson(), 'serviceType': 'DELIVERY',
+      'delivery': {'recipientName': 'Esi Mensah', 'recipientPhone': '+233244000111', 'note': 'Call at the gate'},
+    });
+    expect(t.recipientName, 'Esi Mensah');
+    expect(t.recipientPhone, '+233244000111');
+    expect(t.deliveryNote, 'Call at the gate');
+    expect(DriverTrip.fromJson(tripJson()).recipientName, isNull);
+  });
+
   test('blocker codes have readable messages', () {
     for (final code in ['ADD_VEHICLE', 'ADD_LICENSE', 'AWAITING_VERIFICATION', 'COMMISSION_OWED']) {
       expect(blockerMessage(code), isNot(code));

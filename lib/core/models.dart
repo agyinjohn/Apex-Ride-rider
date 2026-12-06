@@ -89,7 +89,10 @@ class DriverTrip {
         passengerName = (_map(j['passenger'])['name'] as String?) ?? 'Passenger',
         passengerRating = _double(_map(j['passenger'])['rating']),
         cancelledBy = j['cancelledBy'] as String?,
-        cancelReason = j['cancelReason'] as String?;
+        cancelReason = j['cancelReason'] as String?,
+        recipientName = _map(j['delivery'])['recipientName'] as String?,
+        recipientPhone = _map(j['delivery'])['recipientPhone'] as String?,
+        deliveryNote = _map(j['delivery'])['note'] as String?;
 
   final String id, code, status, serviceType, paymentMethod;
   final int fare;
@@ -100,6 +103,9 @@ class DriverTrip {
   final String passengerName;
   final double? passengerRating;
   final String? cancelledBy, cancelReason;
+
+  /// Deliveries: who receives the parcel. The number is only sent while the trip is active.
+  final String? recipientName, recipientPhone, deliveryNote;
 
   bool get isActive => const ['DRIVER_ASSIGNED', 'DRIVER_ARRIVED', 'IN_PROGRESS'].contains(status);
   bool get isDelivery => serviceType == 'DELIVERY';
