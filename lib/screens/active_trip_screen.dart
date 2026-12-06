@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -25,6 +26,52 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   bool _working = false;
   DriverTrip? _completed;
   String? _fittedFor; // status + target the camera was last fitted to
+  Timer? _tick; // redraws the no-show countdown while waiting at the pickup
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && context.read<DriverState>().trip?.status == 'DRIVER_ARRIVED') setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _noShow(DriverState s, DriverTrip t) async {
+    final who = t.isDelivery ? 'sender' : 'passenger';
+    final ok = await confirm(context, 'Report a no-show?',
+        'Only if the $who is not at the pickup and you could not reach them. The trip ends, they pay the no-show fee, and you get it less Apex\'s commission.',
+        yes: 'Report no-show', no: 'Keep waiting');
+    if (!ok) return;
+    await _run(() => s.tripAction('no-show'));
+  }
+
+  /// While waiting at the pickup: a countdown, then the option to report a no-show.
+  Widget _noShowRow(DriverState s, DriverTrip t) {
+    final at = t.noShowAt;
+    if (at == null) return const SizedBox.shrink();
+    final left = at.difference(DateTime.now());
+    if (left > Duration.zero) {
+      final mm = left.inMinutes, ss = (left.inSeconds % 60).toString().padLeft(2, '0');
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text('Not here? You can report a no-show in $mm:$ss', style: TextStyle(color: Colors.grey.shade600)),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: _working ? null : () => _noShow(s, t),
+        icon: const Icon(Icons.person_off_outlined),
+        label: Text('${t.isDelivery ? 'Sender' : 'Passenger'} not here? Report no-show'),
+      ),
+    );
+  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (_working) return;
@@ -311,8 +358,10 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                     if (t.status == 'IN_PROGRESS' && stop != null)
                       Text('Then: ${t.dropoff.address}', maxLines: 1, overflow: TextOverflow.ellipsis,
                           style: TextStyle(color: Colors.grey.shade600)),
-                    if (t.status == 'DRIVER_ARRIVED')
+                    if (t.status == 'DRIVER_ARRIVED') ...[
                       Text('Ask for the 4-digit PIN shown in their app before you start.', style: TextStyle(color: Colors.grey.shade600)),
+                      _noShowRow(s, t),
+                    ],
                     if (t.isDelivery && t.recipientName != null) _recipientCard(t),
                     const SizedBox(height: 8),
                     Row(children: [

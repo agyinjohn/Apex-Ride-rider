@@ -96,6 +96,15 @@ void main() {
     expect(DriverTrip.fromJson(tripJson()).recipientName, isNull);
   });
 
+  test('no-show and cancellation fee messages', () {
+    final ns = DriverTrip.fromJson({...tripJson(status: 'CANCELLED'), 'cancelledBy': 'DRIVER', 'cancelReason': 'no_show', 'cancellationFee': 500});
+    expect(ns.cancelMessage, 'You reported a no-show. You get the GH₵5 fee, less Apex\'s commission.');
+    final late = DriverTrip.fromJson({...tripJson(status: 'CANCELLED'), 'cancelledBy': 'PASSENGER', 'cancellationFee': 500});
+    expect(late.cancelMessage, startsWith('The passenger cancelled this trip. You get the GH₵5 fee'));
+    final waiting = DriverTrip.fromJson({...tripJson(status: 'DRIVER_ARRIVED'), 'noShowAt': '2026-12-06T10:05:00Z'});
+    expect(waiting.noShowAt!.toUtc(), DateTime.utc(2026, 12, 6, 10, 5));
+  });
+
   test('blocker codes have readable messages', () {
     for (final code in ['ADD_VEHICLE', 'ADD_LICENSE', 'AWAITING_VERIFICATION', 'COMMISSION_OWED']) {
       expect(blockerMessage(code), isNot(code));

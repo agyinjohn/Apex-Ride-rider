@@ -90,6 +90,8 @@ class DriverTrip {
         passengerRating = _double(_map(j['passenger'])['rating']),
         cancelledBy = j['cancelledBy'] as String?,
         cancelReason = j['cancelReason'] as String?,
+        cancellationFee = _int(j['cancellationFee']),
+        noShowAt = DateTime.tryParse((j['noShowAt'] as String?) ?? '')?.toLocal(),
         recipientName = _map(j['delivery'])['recipientName'] as String?,
         recipientPhone = _map(j['delivery'])['recipientPhone'] as String?,
         deliveryNote = _map(j['delivery'])['note'] as String?;
@@ -103,6 +105,12 @@ class DriverTrip {
   final String passengerName;
   final double? passengerRating;
   final String? cancelledBy, cancelReason;
+
+  /// Fee the passenger paid for cancelling late or not showing up; the driver gets it less commission.
+  final int cancellationFee;
+
+  /// While waiting at the pickup: when a no-show can be reported.
+  final DateTime? noShowAt;
 
   /// Deliveries: who receives the parcel. The number is only sent while the trip is active.
   final String? recipientName, recipientPhone, deliveryNote;
@@ -125,11 +133,13 @@ class DriverTrip {
 
   /// Why the trip ended, in words for the driver.
   String get cancelMessage {
+    final fee = cancellationFee > 0 ? ' You get the ${cedis(cancellationFee)} fee, less Apex\'s commission.' : '';
+    if (cancelReason == 'no_show') return 'You reported a no-show.$fee';
     if (cancelReason == 'driver_unreachable') {
       return 'We lost contact with your phone for a few minutes, so the trip went to another driver.';
     }
     return switch (cancelledBy) {
-      'PASSENGER' => isDelivery ? 'The sender cancelled this delivery.' : 'The passenger cancelled this trip.',
+      'PASSENGER' => '${isDelivery ? 'The sender cancelled this delivery.' : 'The passenger cancelled this trip.'}$fee',
       'ADMIN' => 'Apex support ended this trip${cancelReason != null ? ': $cancelReason' : '.'}',
       _ => 'This trip is no longer assigned to you.',
     };
