@@ -23,6 +23,8 @@ class _DriverHomeState extends State<DriverHome> {
   GoogleMapController? _map;
   String? _shownOfferId;
   bool _tripOpen = false;
+  bool _follow = true; // keep the map on the driver until they pan it
+  LatLng? _lastCentered;
   Map<String, dynamic>? _today;
 
   @override
@@ -40,8 +42,14 @@ class _DriverHomeState extends State<DriverHome> {
 
   /// Reacts to state changes: shows a new offer once and opens the trip screen once.
   void _react(DriverState s) {
+    final notice = s.takeNotice();
+    if (notice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showInfo(context, notice);
+      });
+    }
     final offer = s.offer;
-    if (offer != null && offer.tripId != _shownOfferId) {
+    if (offer != null && offer.tripId != _shownOfferId && offer.secondsLeft > 1) {
       _shownOfferId = offer.tripId;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) showOfferSheet(context);
@@ -57,7 +65,20 @@ class _DriverHomeState extends State<DriverHome> {
       });
     }
     final pos = s.position;
-    if (pos != null) WidgetsBinding.instance.addPostFrameCallback((_) => _map?.animateCamera(CameraUpdate.newLatLng(pos)));
+    if (pos != null && _follow && pos != _lastCentered) {
+      _lastCentered = pos;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _map?.animateCamera(CameraUpdate.newLatLng(pos)));
+    }
+  }
+
+  Future<void> _openProfile() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+    if (mounted) context.read<DriverState>().refreshProfile().catchError((_) {});
+  }
+
+  Future<void> _openEarnings() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const EarningsScreen()));
+    _loadEarnings();
   }
 
   Future<void> _toggle(DriverState s) async {
@@ -72,11 +93,45 @@ class _DriverHomeState extends State<DriverHome> {
     }
   }
 
+  List<Widget> _blockedPanel(DriverState s, List<String> blockers) {
+    final (title, body, button, onPressed) = switch (blockers.first) {
+      'ADD_VEHICLE' => ('Add your vehicle to start driving', 'We need your vehicle details and licence.', 'Add vehicle', _openProfile),
+      'COMMISSION_OWED' => (
+          'Pay your Apex fees to drive',
+          'You owe ${cedis(-((s.profile?['walletBalance'] as num?) ?? 0))} from cash trips. '
+              'The limit is ${cedis(s.profile?['maxDebt'] as num?)}.',
+          'See details',
+          _openEarnings,
+        ),
+      _ => ('Your documents are being reviewed', 'You can go online once Apex verifies your account.', 'Check status',
+          () => s.refreshProfile().catchError((Object e) {
+                if (mounted) showError(context, e);
+              })),
+    };
+    return [
+      Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 4),
+      Text(body, style: TextStyle(color: Colors.grey.shade600)),
+      if (blockers.length > 1) ...[
+        const SizedBox(height: 8),
+        for (final b in blockers.skip(1))
+          Row(children: [
+            const Icon(Icons.radio_button_unchecked, size: 16),
+            const SizedBox(width: 6),
+            Expanded(child: Text(blockerMessage(b))),
+          ]),
+      ],
+      const SizedBox(height: 12),
+      FilledButton(onPressed: onPressed, child: Text(button)),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<DriverState>();
     _react(s);
-    final blocked = !s.hasVehicle || !s.verified;
+    final blockers = s.hardBlockers;
+    final blocked = blockers.isNotEmpty && !s.online;
 
     return Scaffold(
       body: Stack(children: [
@@ -86,14 +141,35 @@ class _DriverHomeState extends State<DriverHome> {
           myLocationButtonEnabled: false,
           zoomControlsEnabled: false,
           onMapCreated: (c) => _map = c,
+          onCameraMoveStarted: () => _follow = false,
         ),
+        if (s.online && !s.connected)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 64),
+              child: Center(
+                child: Material(
+                  color: Brand.ink,
+                  borderRadius: BorderRadius.circular(20),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                      SizedBox(width: 10),
+                      Text('Reconnecting…', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(children: [
               IconButton.filledTonal(
                 icon: const Icon(Icons.person_outline),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen())),
+                onPressed: _openProfile,
               ),
               const Spacer(),
               Material(
@@ -101,7 +177,7 @@ class _DriverHomeState extends State<DriverHome> {
                 borderRadius: BorderRadius.circular(24),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(24),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EarningsScreen())),
+                  onTap: _openEarnings,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                     child: Text(
@@ -115,6 +191,7 @@ class _DriverHomeState extends State<DriverHome> {
               IconButton.filledTonal(
                 icon: const Icon(Icons.my_location),
                 onPressed: () {
+                  _follow = true;
                   if (s.position != null) _map?.animateCamera(CameraUpdate.newLatLngZoom(s.position!, 16));
                 },
               ),
@@ -135,21 +212,7 @@ class _DriverHomeState extends State<DriverHome> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (blocked) ...[
-                    Text(!s.hasVehicle ? 'Add your vehicle to start driving' : 'Your documents are being reviewed',
-                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-                    const SizedBox(height: 4),
-                    Text(!s.hasVehicle ? 'We need your car details and licence.' : 'You can go online once Apex verifies your account.',
-                        style: TextStyle(color: Colors.grey.shade600)),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () async {
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
-                        if (context.mounted) context.read<DriverState>().refreshProfile();
-                      },
-                      child: Text(!s.hasVehicle ? 'Add vehicle' : 'Check status'),
-                    ),
-                  ] else ...[
+                  if (blocked) ..._blockedPanel(s, blockers) else ...[
                     Text(s.online ? "You're online" : "You're offline", style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
                     Text(s.online ? 'Looking for trips near you…' : 'Go online to start receiving trips.',

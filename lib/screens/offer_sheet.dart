@@ -33,9 +33,10 @@ class _OfferSheetState extends State<_OfferSheet> {
   void initState() {
     super.initState();
     final o = context.read<DriverState>().offer;
-    if (o != null) _left = o.expiresInS - DateTime.now().difference(o.receivedAt).inSeconds;
+    if (o != null) _left = o.secondsLeft;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _left--);
+      final current = context.read<DriverState>().offer;
+      setState(() => _left = current?.secondsLeft ?? 0);
       if (_left <= 0) _close();
     });
   }
@@ -52,6 +53,7 @@ class _OfferSheetState extends State<_OfferSheet> {
   }
 
   Future<void> _accept() async {
+    if (_working) return;
     setState(() => _working = true);
     final state = context.read<DriverState>();
     final messenger = ScaffoldMessenger.of(context);
@@ -87,21 +89,32 @@ class _OfferSheetState extends State<_OfferSheet> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(o.serviceType == 'DELIVERY' ? 'New delivery' : 'New trip', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                Text('$pay${o.passengerRating != null ? '  •  ★ ${o.passengerRating!.toStringAsFixed(1)}' : ''}'),
+                Text([
+                  if (o.passengerName != null) o.passengerName!,
+                  if (o.passengerRating != null) '★ ${o.passengerRating!.toStringAsFixed(1)}',
+                  pay,
+                ].join('  •  ')),
               ]),
             ),
             SizedBox(
               width: 52,
               height: 52,
               child: Stack(alignment: Alignment.center, children: [
-                CircularProgressIndicator(value: _left / o.expiresInS, color: Brand.accent, strokeWidth: 5),
+                CircularProgressIndicator(value: (_left / o.expiresInS).clamp(0, 1), color: Brand.accent, strokeWidth: 5),
                 Text('$_left', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
               ]),
             ),
           ]),
           const SizedBox(height: 16),
           Text(cedis(o.fare), style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w800)),
-          Text('${km(o.tripDistanceM)} trip', style: TextStyle(color: Colors.grey.shade600)),
+          Text(
+            [
+              '${km(o.tripDistanceM)} trip',
+              if (o.tripDurationS != null) 'about ${minutes(o.tripDurationS!)}',
+              if (o.paymentMethod == 'CASH') 'collect cash',
+            ].join('  •  '),
+            style: TextStyle(color: Colors.grey.shade600),
+          ),
           const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -109,6 +122,13 @@ class _OfferSheetState extends State<_OfferSheet> {
             title: Text(o.pickup.address, maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Text('${minutes(o.toPickupEtaS)} away  •  ${km(o.toPickupM)}'),
           ),
+          for (final stop in o.stops)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.more_vert),
+              title: Text('Stop: ${stop.address}', maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.location_on),

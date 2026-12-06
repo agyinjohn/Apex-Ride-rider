@@ -22,10 +22,17 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _devCode;
 
   Future<void> _send() async {
+    if (_busy) return;
+    if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 9) {
+      showInfo(context, 'Enter your phone number, e.g. 24 123 4567');
+      return;
+    }
     setState(() => _busy = true);
     try {
       _devCode = await context.read<DriverState>().requestOtp(_phone.text);
+      _code.clear();
       setState(() => _codeSent = true);
+      if (mounted) showInfo(context, 'Code sent');
     } catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -34,10 +41,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _verify() async {
+    if (_busy || _code.text.length != 6) return;
     setState(() => _busy = true);
     try {
       await context.read<DriverState>().verifyOtp(_phone.text, _code.text);
     } catch (e) {
+      _code.clear();
       if (mounted) showError(context, e);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -70,6 +79,18 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 8),
               Text(_codeSent ? 'We sent it by SMS to ${_phone.text}' : 'Use the phone number you registered with.',
                   style: TextStyle(color: Colors.grey.shade600)),
+              if (context.watch<DriverState>().signedOutReason case final reason?) ...[
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: surfaceMuted(context), borderRadius: BorderRadius.circular(12)),
+                  child: Row(children: [
+                    const Icon(Icons.info_outline),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(reason)),
+                  ]),
+                ),
+              ],
               const SizedBox(height: 24),
               if (!_codeSent)
                 TextField(
@@ -96,7 +117,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     padding: const EdgeInsets.only(top: 8),
                     child: Text('Development code: $_devCode', style: TextStyle(color: Colors.grey.shade600)),
                   ),
-                TextButton(onPressed: _busy ? null : () => setState(() => _codeSent = false), child: const Text('Change number')),
+                Row(children: [
+                  TextButton(onPressed: _busy ? null : () => setState(() => _codeSent = false), child: const Text('Change number')),
+                  const Spacer(),
+                  TextButton(onPressed: _busy ? null : _send, child: const Text('Send a new code')),
+                ]),
               ],
               const Spacer(),
               FilledButton(

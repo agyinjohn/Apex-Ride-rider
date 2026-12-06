@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,7 +12,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
 
-/// Drive to pickup, confirm arrival, start with the passenger's PIN, complete.
+/// Drive to pickup, confirm arrival, start with the passenger's PIN, call at each stop, complete.
 class ActiveTripScreen extends StatefulWidget {
   const ActiveTripScreen({super.key});
 
@@ -23,8 +24,10 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   GoogleMapController? _map;
   bool _working = false;
   DriverTrip? _completed;
+  String? _fittedFor; // status + target the camera was last fitted to
 
   Future<void> _run(Future<void> Function() action) async {
+    if (_working) return;
     setState(() => _working = true);
     try {
       await action();
@@ -41,17 +44,32 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     await _run(() => s.tripAction('start', {'pin': pin}));
   }
 
-  Future<void> _complete(DriverState s) async {
-    final ok = await confirm(context, 'Complete trip?', 'Only complete the trip at the drop-off point.', yes: 'Complete');
+  Future<void> _complete(DriverState s, DriverTrip t) async {
+    final pos = s.position;
+    final away = pos == null
+        ? null
+        : Geolocator.distanceBetween(pos.latitude, pos.longitude, t.dropoff.lat, t.dropoff.lng);
+    final far = away != null && away > 1000;
+    final ok = await confirm(
+      context,
+      far ? 'You are ${km(away)} from the drop-off' : (t.isDelivery ? 'Complete delivery?' : 'Complete trip?'),
+      far
+          ? 'Only end early if the ${t.isDelivery ? 'sender' : 'passenger'} asked you to. Trips ended away from the drop-off are reviewed by Apex.'
+          : 'Only complete at the drop-off point.',
+      yes: 'Complete',
+      no: 'Not yet',
+    );
     if (!ok) return;
     await _run(() async {
       await s.tripAction('complete');
+      HapticFeedback.mediumImpact();
       setState(() => _completed = s.trip);
     });
   }
 
   Future<void> _cancel(DriverState s) async {
-    final ok = await confirm(context, 'Cancel this trip?', 'The passenger will be matched with another driver. Frequent cancellations affect your account.',
+    final ok = await confirm(context, 'Cancel this trip?',
+        'The ${s.trip?.isDelivery == true ? 'sender' : 'passenger'} will be matched with another driver. Frequent cancellations affect your account.',
         yes: 'Cancel trip', no: 'Keep trip');
     if (!ok) return;
     await _run(() async {
@@ -60,9 +78,18 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     });
   }
 
-  Future<void> _navigate(Place target) async {
-    final uri = Uri.parse('https://www.google.com/maps/dir/?api=1&destination=${target.lat},${target.lng}&travelmode=driving');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<void> _navigate(DriverTrip t) async {
+    final target = t.nextTarget;
+    // Remaining stops become waypoints, so turn-by-turn covers the whole remaining route.
+    final waypoints = t.status == 'IN_PROGRESS'
+        ? t.stops.where((x) => !x.reached && x != target).map((x) => '${x.lat},${x.lng}').join('|')
+        : '';
+    final uri = Uri.parse('https://www.google.com/maps/dir/?api=1'
+        '&destination=${target.lat},${target.lng}&travelmode=driving'
+        '${waypoints.isNotEmpty ? '&waypoints=${Uri.encodeComponent(waypoints)}' : ''}');
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) && mounted) {
+      showInfo(context, 'Could not open maps');
+    }
   }
 
   Future<void> _call(DriverState s) async {
@@ -79,9 +106,30 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     }
   }
 
-  void _fit(DriverState s) {
+  Future<void> _sos(DriverState s) async {
+    final ok = await confirm(context, 'Send an emergency alert?',
+        'Apex safety will be alerted with your location. If you are in danger, call 112 or 191.',
+        yes: 'Send alert', no: 'Cancel');
+    if (!ok) return;
+    try {
+      final pos = s.position;
+      final res = await s.api.post('/trips/${s.trip!.id}/sos', {
+        if (pos != null) 'lat': pos.latitude,
+        if (pos != null) 'lng': pos.longitude,
+      });
+      if (mounted) showInfo(context, (res['message'] as String?) ?? 'Alert sent');
+    } catch (e) {
+      if (mounted) showError(context, e);
+    }
+  }
+
+  /// Fits the camera to the driver and the next target, once per leg of the trip.
+  void _fit(DriverState s, {bool force = false}) {
     final t = s.trip;
     if (t == null || _map == null) return;
+    final key = '${t.status}:${t.nextTarget.lat},${t.nextTarget.lng}';
+    if (!force && key == _fittedFor) return;
+    _fittedFor = key;
     final pts = [t.nextTarget.latLng, if (s.position != null) s.position!];
     var minLat = pts.first.latitude, maxLat = minLat, minLng = pts.first.longitude, maxLng = minLng;
     for (final p in pts) {
@@ -96,6 +144,36 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     ));
   }
 
+  Set<Marker> _markers(DriverTrip t) => {
+        if (t.status != 'IN_PROGRESS')
+          Marker(
+            markerId: const MarkerId('pickup'),
+            position: t.pickup.latLng,
+            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+            infoWindow: InfoWindow(title: 'Pickup', snippet: t.pickup.address),
+          ),
+        for (final stop in t.stops)
+          Marker(
+            markerId: MarkerId('stop${stop.seq}'),
+            position: stop.latLng,
+            alpha: stop.reached ? 0.4 : 1,
+            icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
+            infoWindow: InfoWindow(title: 'Stop ${stop.seq}${stop.reached ? ' (done)' : ''}', snippet: stop.address),
+          ),
+        Marker(
+          markerId: const MarkerId('dropoff'),
+          position: t.dropoff.latLng,
+          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
+          infoWindow: InfoWindow(title: 'Drop-off', snippet: t.dropoff.address),
+        ),
+      };
+
+  Set<Polyline> _route(DriverTrip t) {
+    final pts = t.polyline == null ? const <LatLng>[] : decodePolyline(t.polyline!);
+    if (pts.length < 2) return const {};
+    return {Polyline(polylineId: const PolylineId('route'), points: pts, width: 5, color: Brand.accent)};
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<DriverState>();
@@ -103,36 +181,26 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     if (done != null) return _summary(s, done);
 
     final t = s.trip;
-    if (t == null || !t.isActive) {
-      // Trip was cancelled by the passenger.
-      return Scaffold(
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Icon(Icons.cancel_outlined, size: 64),
-              const SizedBox(height: 12),
-              const Text('Trip cancelled', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
-              const Text('The passenger cancelled this trip.', textAlign: TextAlign.center),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () {
-                  s.clearFinishedTrip();
-                  Navigator.pop(context);
-                },
-                child: const Text('Back to map'),
-              ),
-            ]),
-          ),
-        ),
-      );
-    }
+    if (t == null || !t.isActive) return _ended(s, t);
 
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fit(s));
     final target = t.nextTarget;
+    final stop = t.nextStop;
+    final who = t.isDelivery ? 'parcel from ${t.passengerName}' : t.passengerName;
     final (title, action, onAction) = switch (t.status) {
-      'DRIVER_ASSIGNED' => ('Pick up ${t.passengerName}', 'I have arrived', () => _run(() => s.tripAction('arrive'))),
+      'DRIVER_ASSIGNED' => ('Pick up $who', 'I have arrived', () => _run(() => s.tripAction('arrive'))),
       'DRIVER_ARRIVED' => ('Waiting for ${t.passengerName}', 'Start trip', () => _start(s)),
-      _ => ('Drop off ${t.passengerName}', 'Complete trip', () => _complete(s)),
+      _ when stop != null => (
+          'Stop ${stop.seq} of ${t.stops.length}',
+          'Arrived at stop',
+          () => _run(() => s.reachStop(stop)),
+        ),
+      _ => (t.isDelivery ? 'Deliver the parcel' : 'Drop off ${t.passengerName}', 'Complete trip', () => _complete(s, t)),
+    };
+    final targetLabel = switch (t.status) {
+      'IN_PROGRESS' when stop != null => 'Stop',
+      'IN_PROGRESS' => 'Drop-off',
+      _ => 'Pickup',
     };
 
     return PopScope(
@@ -144,19 +212,37 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             myLocationEnabled: true,
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
-            markers: {
-              Marker(
-                markerId: const MarkerId('target'),
-                position: target.latLng,
-                icon: BitmapDescriptor.defaultMarkerWithHue(t.status == 'IN_PROGRESS' ? BitmapDescriptor.hueRed : BitmapDescriptor.hueGreen),
-                infoWindow: InfoWindow(title: t.status == 'IN_PROGRESS' ? 'Drop-off' : 'Pickup', snippet: target.address),
-              ),
-            },
-            padding: const EdgeInsets.only(bottom: 300, top: 40),
+            markers: _markers(t),
+            polylines: _route(t),
+            padding: const EdgeInsets.only(bottom: 320, top: 40),
             onMapCreated: (c) {
               _map = c;
-              Future.delayed(const Duration(milliseconds: 300), () => _fit(s));
+              Future.delayed(const Duration(milliseconds: 300), () => _fit(s, force: true));
             },
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(children: [
+                Material(
+                  elevation: 3,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    child: Text('Trip ${t.code}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                const Spacer(),
+                IconButton.filled(
+                  style: IconButton.styleFrom(backgroundColor: Colors.red.shade700),
+                  tooltip: 'Emergency',
+                  onPressed: () => _sos(s),
+                  icon: const Icon(Icons.sos, color: Colors.white),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(onPressed: () => _fit(s, force: true), icon: const Icon(Icons.center_focus_strong)),
+              ]),
+            ),
           ),
           Align(
             alignment: Alignment.bottomCenter,
@@ -169,8 +255,14 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
               child: SafeArea(
                 top: false,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (!s.connected)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('Reconnecting… your location is still being sent.',
+                            style: TextStyle(color: Colors.orange.shade800, fontWeight: FontWeight.w600)),
+                      ),
                     Row(children: [
                       Expanded(child: Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800))),
                       if (t.passengerRating != null) Text('★ ${t.passengerRating!.toStringAsFixed(1)}'),
@@ -178,14 +270,19 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                     const SizedBox(height: 8),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: Icon(t.status == 'IN_PROGRESS' ? Icons.location_on : Icons.trip_origin,
-                          color: t.status == 'IN_PROGRESS' ? null : Brand.success),
+                      leading: Icon(
+                        targetLabel == 'Pickup' ? Icons.trip_origin : (targetLabel == 'Stop' ? Icons.more_vert : Icons.location_on),
+                        color: targetLabel == 'Pickup' ? Brand.success : null,
+                      ),
                       title: Text(target.address, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${t.paymentMethod == 'CASH' ? 'Collect cash' : 'Paid in app'}  •  ${cedis(t.fare)}'),
-                      trailing: IconButton.filledTonal(onPressed: () => _navigate(target), icon: const Icon(Icons.navigation_outlined)),
+                      subtitle: Text('$targetLabel  •  ${t.paymentMethod == 'CASH' ? 'Collect cash' : 'Paid in app'}  •  ${cedis(t.fare)}'),
+                      trailing: IconButton.filledTonal(onPressed: () => _navigate(t), icon: const Icon(Icons.navigation_outlined)),
                     ),
-                    if (t.stops.isNotEmpty && t.status == 'IN_PROGRESS')
-                      Text('${t.stops.length} stop(s) on the way', style: TextStyle(color: Colors.grey.shade600)),
+                    if (t.status == 'IN_PROGRESS' && stop != null)
+                      Text('Then: ${t.dropoff.address}', maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Colors.grey.shade600)),
+                    if (t.status == 'DRIVER_ARRIVED')
+                      Text('Ask for the 4-digit PIN shown in their app before you start.', style: TextStyle(color: Colors.grey.shade600)),
                     const SizedBox(height: 8),
                     Row(children: [
                       IconButton.filledTonal(onPressed: () => _call(s), icon: const Icon(Icons.call)),
@@ -200,7 +297,9 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                       ),
                     ]),
                     if (t.status != 'IN_PROGRESS')
-                      TextButton(onPressed: _working ? null : () => _cancel(s), child: const Text('Cancel trip')),
+                      TextButton(onPressed: _working ? null : () => _cancel(s), child: const Text('Cancel trip'))
+                    else
+                      const SizedBox(height: 8),
                   ]),
                 ),
               ),
@@ -211,8 +310,32 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
     );
   }
 
+  /// The trip ended without being completed here: cancelled by the passenger, support,
+  /// or reassigned because the phone lost contact.
+  Widget _ended(DriverState s, DriverTrip? t) => Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Icon(Icons.cancel_outlined, size: 64),
+              const SizedBox(height: 12),
+              const Text('Trip cancelled', textAlign: TextAlign.center, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              Text(t?.cancelMessage ?? 'This trip is no longer assigned to you.', textAlign: TextAlign.center),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: () {
+                  s.clearFinishedTrip();
+                  Navigator.pop(context);
+                },
+                child: const Text('Back to map'),
+              ),
+            ]),
+          ),
+        ),
+      );
+
   Widget _summary(DriverState s, DriverTrip t) {
-    final net = t.fare - (t.commission ?? 0);
     return Scaffold(
       body: SafeArea(
         child: Padding(
@@ -221,15 +344,16 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
             const Spacer(),
             const Icon(Icons.check_circle, color: Brand.success, size: 72),
             const SizedBox(height: 12),
-            const Text('Trip completed', textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
+            Text(t.isDelivery ? 'Delivery completed' : 'Trip completed',
+                textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
             const SizedBox(height: 24),
             if (t.paymentMethod == 'CASH') ...[
-              const Text('Collect from passenger', textAlign: TextAlign.center),
+              Text(t.isDelivery ? 'Collect from the sender' : 'Collect from passenger', textAlign: TextAlign.center),
               Text(cedis(t.fare), textAlign: TextAlign.center, style: const TextStyle(fontSize: 44, fontWeight: FontWeight.w800)),
             ] else
               const Text('Paid in the app. No cash to collect.', textAlign: TextAlign.center),
             const SizedBox(height: 16),
-            Text('Fare ${cedis(t.fare)}  •  Apex fee ${cedis(t.commission)}  •  You earn ${cedis(net)}', textAlign: TextAlign.center),
+            Text('Fare ${cedis(t.fare)}  •  Apex fee ${cedis(t.commission)}  •  You earn ${cedis(t.earnings)}', textAlign: TextAlign.center),
             const Spacer(),
             FilledButton(
               onPressed: () async {
@@ -237,7 +361,14 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
                 s.clearFinishedTrip();
                 if (mounted) Navigator.pop(context);
               },
-              child: const Text('Rate passenger and continue'),
+              child: Text('Rate ${t.isDelivery ? 'sender' : 'passenger'} and continue'),
+            ),
+            TextButton(
+              onPressed: () {
+                s.clearFinishedTrip();
+                Navigator.pop(context);
+              },
+              child: const Text('Skip rating'),
             ),
           ]),
         ),
@@ -270,6 +401,16 @@ class _PinDialogState extends State<_PinDialog> {
   final _ctrl = TextEditingController();
 
   @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_ctrl.text.length == 4) Navigator.pop(context, _ctrl.text);
+  }
+
+  @override
   Widget build(BuildContext context) => AlertDialog(
         title: const Text('Passenger PIN'),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -284,16 +425,12 @@ class _PinDialogState extends State<_PinDialog> {
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w800),
             decoration: const InputDecoration(counterText: ''),
+            onSubmitted: (_) => _submit(),
           ),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              if (_ctrl.text.length == 4) Navigator.pop(context, _ctrl.text);
-            },
-            child: const Text('Start'),
-          ),
+          TextButton(onPressed: _submit, child: const Text('Start')),
         ],
       );
 }

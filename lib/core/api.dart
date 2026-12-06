@@ -20,6 +20,10 @@ class ApiClient {
   final String base;
   String? token;
 
+  /// Called when a signed-in request is refused because the session expired or the
+  /// account was suspended, so the app can sign out instead of retrying forever.
+  void Function(ApiException error)? onSessionEnded;
+
   Map<String, String> get _headers => {
         'content-type': 'application/json',
         if (token != null) 'authorization': 'Bearer $token',
@@ -46,9 +50,23 @@ class ApiClient {
     } catch (_) {
       throw ApiException(0, 'No connection. Check your internet and try again.');
     }
-    final body = res.body.isEmpty ? null : jsonDecode(res.body);
+    dynamic body;
+    try {
+      body = res.body.isEmpty ? null : jsonDecode(res.body);
+    } on FormatException {
+      body = null; // e.g. an HTML error page from a proxy
+    }
     if (res.statusCode >= 200 && res.statusCode < 300) return body;
     final msg = body is Map ? body['message'] : null;
-    throw ApiException(res.statusCode, msg is List ? msg.join('\n') : (msg?.toString() ?? 'Something went wrong'));
+    final error = ApiException(res.statusCode, msg is List ? msg.join('\n') : (msg?.toString() ?? _fallback(res.statusCode)));
+    final suspended = res.statusCode == 403 && error.message.toLowerCase().contains('suspended');
+    if (token != null && (res.statusCode == 401 || suspended)) onSessionEnded?.call(error);
+    throw error;
   }
+
+  static String _fallback(int status) => switch (status) {
+        429 => 'Too many attempts. Please wait a moment.',
+        >= 500 => 'Apex is having trouble right now. Please try again.',
+        _ => 'Something went wrong',
+      };
 }
