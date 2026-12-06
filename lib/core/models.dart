@@ -143,7 +143,8 @@ List<LatLng> decodePolyline(String encoded) {
         result |= (b & 0x1f) << shift;
         shift += 5;
       } while (b >= 0x20);
-      final delta = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
+      // Arithmetic, not `~`: on the web `~` is unsigned 32-bit and would turn west into east.
+      final delta = (result & 1) != 0 ? -((result >> 1) + 1) : (result >> 1);
       if (i == 0) {
         lat += delta;
       } else {
