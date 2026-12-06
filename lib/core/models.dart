@@ -176,7 +176,8 @@ List<LatLng> decodePolyline(String encoded) {
 String blockerMessage(String code) => switch (code) {
       'ADD_VEHICLE' => 'Add your vehicle',
       'ADD_LICENSE' => "Add your driver's licence number",
-      'AWAITING_VERIFICATION' => 'Apex is reviewing your documents',
+      'ADD_DOCUMENTS' => 'Upload your documents',
+      'AWAITING_VERIFICATION' => 'Apex is checking your documents',
       'COMMISSION_OWED' => 'Pay the Apex fees you owe from cash trips',
       _ => code,
     };

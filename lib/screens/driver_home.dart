@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:provider/provider.dart';
 
 import '../core/driver_state.dart';
 import '../core/models.dart';
+import '../core/push.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
 import 'active_trip_screen.dart';
+import 'documents_screen.dart';
 import 'earnings_screen.dart';
 import 'pay_fees_sheet.dart';
 import 'offer_sheet.dart';
@@ -27,11 +31,22 @@ class _DriverHomeState extends State<DriverHome> {
   bool _follow = true; // keep the map on the driver until they pan it
   LatLng? _lastCentered;
   Map<String, dynamic>? _today;
+  StreamSubscription<Map<String, dynamic>>? _pushTaps;
 
   @override
   void initState() {
     super.initState();
     _loadEarnings();
+    // A document review notification opens the documents list.
+    _pushTaps = Push.instance.opened.listen((data) {
+      if (data['type'] == 'documents' && mounted) _openDocuments();
+    });
+  }
+
+  @override
+  void dispose() {
+    _pushTaps?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadEarnings() async {
@@ -70,6 +85,11 @@ class _DriverHomeState extends State<DriverHome> {
       _lastCentered = pos;
       WidgetsBinding.instance.addPostFrameCallback((_) => _map?.animateCamera(CameraUpdate.newLatLng(pos)));
     }
+  }
+
+  Future<void> _openDocuments() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => const DocumentsScreen()));
+    if (mounted) context.read<DriverState>().refreshProfile().catchError((_) {});
   }
 
   Future<void> _openProfile() async {
@@ -111,18 +131,21 @@ class _DriverHomeState extends State<DriverHome> {
           'Pay now',
           _payFees,
         ),
-      _ => ('Your documents are being reviewed', 'You can go online once Apex verifies your account.', 'Check status',
-          () => s.refreshProfile().catchError((Object e) {
-                if (mounted) showError(context, e);
-              })),
+      'ADD_DOCUMENTS' => (
+          'Upload your documents',
+          'Your licence, Ghana Card, vehicle papers and a photo. You can drive once they are approved.',
+          'Upload documents',
+          _openDocuments,
+        ),
+      _ => ('Your documents are being checked', 'We will notify you when you can go online.', 'See documents', _openDocuments),
     };
     return [
       Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
       const SizedBox(height: 4),
       Text(body, style: TextStyle(color: Colors.grey.shade600)),
-      if (blockers.length > 1) ...[
+      if (blockers.length > 1 && !(blockers.length == 2 && blockers.first == 'ADD_DOCUMENTS' && blockers.contains('AWAITING_VERIFICATION'))) ...[
         const SizedBox(height: 8),
-        for (final b in blockers.skip(1))
+        for (final b in blockers.skip(1).where((b) => !(b == 'AWAITING_VERIFICATION' && blockers.contains('ADD_DOCUMENTS'))))
           Row(children: [
             const Icon(Icons.radio_button_unchecked, size: 16),
             const SizedBox(width: 6),

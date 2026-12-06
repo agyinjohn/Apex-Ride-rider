@@ -44,10 +44,37 @@ class ApiClient {
   Future<dynamic> delete(String path, [Object? body]) => _send(() =>
       http.delete(Uri.parse('$base$path'), headers: _headers, body: body == null ? null : jsonEncode(body)));
 
-  Future<dynamic> _send(Future<http.Response> Function() request) async {
+  /// Multipart upload of one file (field `file`) with optional text [fields].
+  Future<dynamic> upload(String path, List<int> bytes, String filename, {Map<String, String> fields = const {}}) =>
+      _send(() async {
+        final req = http.MultipartRequest('POST', Uri.parse('$base$path'))
+          ..fields.addAll(fields)
+          ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+        if (token != null) req.headers['authorization'] = 'Bearer $token';
+        return http.Response.fromStream(await req.send());
+      }, timeout: const Duration(seconds: 90));
+
+  /// Raw bytes, e.g. a document the driver uploaded.
+  Future<List<int>> bytes(String path) async {
+    final res = await _raw(() => http.get(Uri.parse('$base$path'), headers: _headers));
+    return res.bodyBytes;
+  }
+
+  Future<http.Response> _raw(Future<http.Response> Function() request) async {
     http.Response res;
     try {
-      res = await request().timeout(const Duration(seconds: 20));
+      res = await request().timeout(const Duration(seconds: 30));
+    } catch (_) {
+      throw ApiException(0, 'No connection. Check your internet and try again.');
+    }
+    if (res.statusCode >= 300) throw ApiException(res.statusCode, _fallback(res.statusCode));
+    return res;
+  }
+
+  Future<dynamic> _send(Future<http.Response> Function() request, {Duration timeout = const Duration(seconds: 20)}) async {
+    http.Response res;
+    try {
+      res = await request().timeout(timeout);
     } catch (_) {
       throw ApiException(0, 'No connection. Check your internet and try again.');
     }
@@ -66,6 +93,7 @@ class ApiClient {
   }
 
   static String _fallback(int status) => switch (status) {
+        413 => 'That file is too big. The limit is 5 MB.',
         429 => 'Too many attempts. Please wait a moment.',
         >= 500 => 'Apex is having trouble right now. Please try again.',
         _ => 'Something went wrong',

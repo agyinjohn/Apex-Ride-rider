@@ -5,6 +5,7 @@ import '../core/driver_state.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'documents_screen.dart';
 
 const _categories = {
   'ECONOMY': 'Apex (everyday car)',
@@ -151,6 +152,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ]),
           ),
         ],
+        const SizedBox(height: 12),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          tileColor: surfaceMuted(context),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          leading: const Icon(Icons.folder_shared_outlined),
+          title: const Text('Documents', style: TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: const Text('Licence, Ghana Card, vehicle papers, photo'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const DocumentsScreen()));
+            if (context.mounted) s.refreshProfile().catchError((_) {});
+          },
+        ),
         const SizedBox(height: 16),
         TextField(controller: _name, decoration: const InputDecoration(labelText: 'Full name')),
         const SizedBox(height: 12),
