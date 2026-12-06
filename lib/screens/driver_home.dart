@@ -220,7 +220,19 @@ class _DriverHomeState extends State<DriverHome> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                 child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (blocked) ..._blockedPanel(s, blockers) else ...[
+                  if (blocked)
+                    ..._blockedPanel(s, blockers)
+                  else if (s.offersPaused) ...[
+                    const Text('Trips are paused', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    Text('You owe ${cedis(s.feesOwed)} in Apex fees from cash trips, over the '
+                        '${cedis(s.profile?['maxDebt'] as num?)} limit. Pay to start getting trips again.',
+                        style: TextStyle(color: Colors.grey.shade600)),
+                    const SizedBox(height: 16),
+                    FilledButton(onPressed: _payFees, child: const Text('Pay now')),
+                    const SizedBox(height: 8),
+                    OutlinedButton(onPressed: s.busy ? null : () => _toggle(s), child: const Text('Go offline')),
+                  ] else ...[
                     Text(s.online ? "You're online" : "You're offline", style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 4),
                     Text(s.online ? 'Looking for trips near you…' : 'Go online to start receiving trips.',

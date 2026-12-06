@@ -125,12 +125,21 @@ class DriverState extends ChangeNotifier {
       } else if (profile?['status'] == 'ONLINE') {
         await goOnline();
       }
+    } on ApiException catch (e) {
+      // The server refused (e.g. fees owed): say why, and make sure it has us offline too.
+      online = false;
+      _notice = e.message;
+      if (e.status >= 400 && e.status < 500) await api.post('/drivers/me/offline').catchError((_) => null);
+      await refreshProfile().catchError((_) {});
     } catch (_) {
       online = false;
       _notice = 'Turn on location to keep receiving trips';
     }
     notifyListeners();
   }
+
+  /// Online, but dispatch skips this driver until the fees owed are paid.
+  bool get offersPaused => online && trip?.isActive != true && blockers.contains('COMMISSION_OWED');
 
   Future<void> refreshProfile() async {
     profile = Map<String, dynamic>.from(await api.get('/drivers/me'));
@@ -227,10 +236,8 @@ class DriverState extends ChangeNotifier {
         notifyListeners();
       }
     });
-    s.on('wallet:updated', (d) {
-      refreshProfile().catchError((_) {});
-      if (d is Map && d['amount'] is num) _notify('Payment of ${cedis(d['amount'] as num)} received. Thank you!');
-    });
+    // A fee payment was confirmed (the pay sheet says thank you; this updates the balance anywhere).
+    s.on('wallet:updated', (_) => refreshProfile().catchError((_) {}));
     s.on('trip:updated', (d) {
       if (d is! Map) return;
       try {
