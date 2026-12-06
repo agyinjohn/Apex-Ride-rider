@@ -16,6 +16,8 @@ Flutter app for Apex Ride drivers and couriers. Talks to [Apex-ride-backend](htt
 - Reconnects on its own and catches up on anything missed while offline
 - Trip summary showing cash to collect, the Apex fee and your earnings
 - Earnings: today and the last 7 days, recent trips, and a wallet statement. A negative balance means fees owed from cash trips, shown against the limit at which trips pause
+- Pay Apex fees by MoMo or card (Paystack): all of it or part, with a note when a part payment is not enough to go online again. The balance updates as soon as the payment is confirmed
+- Push notifications for trip requests (ringing, high priority), cancellations, reassignments and payments. Opening the app from a trip request shows it with the time left to accept
 
 ## How it fits together
 
@@ -39,6 +41,27 @@ flutter run --dart-define=API_URL=http://10.0.2.2:3000        # Android emulator
 
 Demo drivers are seeded by the backend (`+233200000001` to `+233200000007`) and are already verified. A new number signs up as an unverified driver; approve it from the admin dashboard.
 
+## Push notifications
+
+Optional. Without these settings the app works as before and gets offers only while it is open.
+
+1. In the [Firebase console](https://console.firebase.google.com), create a project (one for both apps is fine) and add an Android app with package `com.apexride.driver.apex_ride_driver` and an iOS app with that bundle ID.
+2. From each app's settings, copy the values into `--dart-define`s. No Firebase file goes into the repository:
+
+```bash
+flutter run \
+  --dart-define=API_URL=https://api.example.com \
+  --dart-define=FIREBASE_PROJECT_ID=your-project \
+  --dart-define=FIREBASE_SENDER_ID=123456789012 \
+  --dart-define=FIREBASE_ANDROID_API_KEY=... --dart-define=FIREBASE_ANDROID_APP_ID=1:123456789012:android:... \
+  --dart-define=FIREBASE_IOS_API_KEY=...     --dart-define=FIREBASE_IOS_APP_ID=1:123456789012:ios:...
+```
+
+3. iOS only: upload an APNs key in Firebase (Project settings, Cloud Messaging) and turn on Push Notifications in Xcode (Runner, Signing & Capabilities). The setup script already adds the `remote-notification` background mode.
+4. Give the backend the project's service account (`FCM_SERVICE_ACCOUNT`, see the backend README).
+
+After sign-in the app asks for notification permission and registers with `POST /me/devices`; signing out removes it. On Android the setup script creates three channels: Trip requests and Trip updates (high importance) and Payments and account. Drivers can change each one in system settings.
+
 ## Tests
 
 ```bash
@@ -51,4 +74,4 @@ The contract test signs in as a seeded driver and a new passenger, then runs a f
 ## Production notes
 
 - Background location uses geolocator's built-in Android foreground service and iOS background updates. The setup script adds the permissions (including notifications on Android 13+) and the iOS `location` background mode. Ask drivers to exclude the app from battery optimisation on aggressive Android brands.
-- Send offers through FCM push as well, so drivers get them when the app is fully closed.
+- Paystack checkout opens in an in-app browser. For MoMo the driver approves a prompt on their phone; the sheet checks the payment every few seconds and the server also learns of it from Paystack's webhook.

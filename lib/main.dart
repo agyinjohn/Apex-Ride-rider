@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'core/driver_state.dart';
+import 'core/push.dart';
 import 'core/theme.dart';
 import 'screens/driver_home.dart';
 import 'screens/login_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Push.instance.init();
   runApp(ChangeNotifierProvider(create: (_) => DriverState()..load(), child: const ApexDriverApp()));
 }
 

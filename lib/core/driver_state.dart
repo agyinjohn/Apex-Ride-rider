@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -10,12 +11,16 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import 'api.dart';
 import 'config.dart';
 import 'models.dart';
+import 'push.dart';
 
 /// Everything the driver app needs in one place: auth, online status, GPS streaming,
 /// incoming offers and the active trip.
 class DriverState extends ChangeNotifier {
   DriverState() {
     api.onSessionEnded = (e) => _endSession(e.message);
+    // Opened from a notification, or brought back to the front: catch up on offers and trips.
+    _pushTaps = Push.instance.opened.listen((_) => _sync());
+    _lifecycle = AppLifecycleListener(onResume: _sync);
   }
 
   final api = ApiClient();
@@ -42,6 +47,8 @@ class DriverState extends ChangeNotifier {
   StreamSubscription<Position>? _gps;
   Timer? _heartbeat;
   bool _endingSession = false;
+  StreamSubscription<Map<String, dynamic>>? _pushTaps;
+  AppLifecycleListener? _lifecycle;
 
   bool get signedIn => api.token != null && me != null;
   bool get verified => profile?['verified'] == true;
@@ -105,6 +112,7 @@ class DriverState extends ChangeNotifier {
     final active = await api.get('/trips/active');
     if (active != null) trip = DriverTrip.fromJson(Map<String, dynamic>.from(active));
     await _resume();
+    unawaited(Push.instance.register(api));
   }
 
   /// After an app restart: if the server still has the driver online or on a trip,
@@ -137,8 +145,11 @@ class DriverState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> logout({bool notify = true}) async {
-    if (online && trip?.isActive != true) await goOffline().catchError((_) {});
+  Future<void> logout({bool notify = true, bool sessionValid = true}) async {
+    if (sessionValid) {
+      if (online && trip?.isActive != true) await goOffline().catchError((_) {});
+      await Push.instance.unregister(api);
+    }
     _stopStreaming();
     _socket?.dispose();
     _socket = null;
@@ -162,7 +173,7 @@ class DriverState extends ChangeNotifier {
       signedOutReason = message.toLowerCase().contains('suspended')
           ? message
           : 'Your session has ended. Please sign in again.';
-      await logout(notify: false);
+      await logout(notify: false, sessionValid: false);
       notifyListeners();
     } finally {
       _endingSession = false;
@@ -216,6 +227,10 @@ class DriverState extends ChangeNotifier {
         notifyListeners();
       }
     });
+    s.on('wallet:updated', (d) {
+      refreshProfile().catchError((_) {});
+      if (d is Map && d['amount'] is num) _notify('Payment of ${cedis(d['amount'] as num)} received. Thank you!');
+    });
     s.on('trip:updated', (d) {
       if (d is! Map) return;
       try {
@@ -248,9 +263,50 @@ class DriverState extends ChangeNotifier {
         _applyTrip(DriverTrip.fromJson(Map<String, dynamic>.from(await api.get('/trips/${trip!.id}'))));
       }
       await refreshProfile();
+      await _fetchPendingOffer();
     } catch (_) {
       // Next reconnect or user action will try again.
     }
+  }
+
+  /// An offer sent while the app was in the background (its notification may have opened the app).
+  Future<void> _fetchPendingOffer() async {
+    if (trip?.isActive == true || offer != null || !online) return;
+    final res = await api.get('/drivers/me/offer');
+    final o = res is Map ? res['offer'] : null;
+    if (o is Map && offer == null && trip?.isActive != true) {
+      offer = Offer.fromJson(Map<String, dynamic>.from(o));
+      notifyListeners();
+    }
+  }
+
+  // ---------- paying Apex fees ----------
+
+  /// Commission owed from cash trips, in pesewas (0 if nothing is owed).
+  int get feesOwed {
+    final balance = ((profile?['walletBalance'] as num?) ?? 0).round();
+    return balance < 0 ? -balance : 0;
+  }
+
+  /// Starts a payment of [amount] pesewas. Returns the reference and, when Paystack is set up,
+  /// the checkout page to open (MoMo or card).
+  Future<({String reference, String? checkoutUrl})> startFeePayment(int amount) async {
+    final res = Map<String, dynamic>.from(await api.post('/wallet/topup', {'amount': amount}));
+    return (reference: res['reference'] as String, checkoutUrl: res['checkoutUrl'] as String?);
+  }
+
+  /// PENDING, SUCCESS or FAILED. The server checks with Paystack while it is pending.
+  Future<String> paymentStatus(String reference) async {
+    final res = Map<String, dynamic>.from(await api.get('/payments/$reference'));
+    final status = res['status'] as String;
+    if (status == 'SUCCESS') await refreshProfile();
+    return status;
+  }
+
+  /// Development builds without Paystack: marks the payment as paid.
+  Future<void> simulatePayment(String reference) async {
+    await api.post('/payments/dev/confirm/$reference');
+    await refreshProfile();
   }
 
   // ---------- online / GPS ----------
@@ -436,6 +492,8 @@ class DriverState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pushTaps?.cancel();
+    _lifecycle?.dispose();
     _stopStreaming();
     _socket?.dispose();
     super.dispose();

@@ -41,7 +41,8 @@ class ApiClient {
   Future<dynamic> patch(String path, [Object? body]) =>
       _send(() => http.patch(Uri.parse('$base$path'), headers: _headers, body: jsonEncode(body ?? {})));
 
-  Future<dynamic> delete(String path) => _send(() => http.delete(Uri.parse('$base$path'), headers: _headers));
+  Future<dynamic> delete(String path, [Object? body]) => _send(() =>
+      http.delete(Uri.parse('$base$path'), headers: _headers, body: body == null ? null : jsonEncode(body)));
 
   Future<dynamic> _send(Future<http.Response> Function() request) async {
     http.Response res;

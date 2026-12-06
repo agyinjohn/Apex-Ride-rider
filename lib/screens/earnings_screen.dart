@@ -6,6 +6,7 @@ import '../core/driver_state.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../widgets/common.dart';
+import 'pay_fees_sheet.dart';
 
 /// Today's and this week's earnings, recent trips, and the wallet: a negative balance is
 /// commission owed to Apex from cash trips.
@@ -144,6 +145,19 @@ class _EarningsScreenState extends State<EarningsScreen> {
                 ? 'You have reached the ${cedis(limit)} limit. Pay your fees to go online again.'
                 : 'You can owe up to ${cedis(limit)} before trips pause.',
             style: TextStyle(color: Colors.grey.shade700),
+          ),
+        ],
+        if (owes) ...[
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () async {
+              if (await showPayFeesSheet(context) == true && mounted) {
+                showInfo(this.context, 'Payment received. Thank you!');
+                _load();
+              }
+            },
+            icon: const Icon(Icons.payments_outlined),
+            label: const Text('Pay fees'),
           ),
         ],
       ]),

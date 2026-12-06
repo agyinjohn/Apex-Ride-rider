@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../widgets/common.dart';
 import 'active_trip_screen.dart';
 import 'earnings_screen.dart';
+import 'pay_fees_sheet.dart';
 import 'offer_sheet.dart';
 import 'profile_screen.dart';
 
@@ -81,6 +82,13 @@ class _DriverHomeState extends State<DriverHome> {
     _loadEarnings();
   }
 
+  Future<void> _payFees() async {
+    if (await showPayFeesSheet(context) == true && mounted) {
+      showInfo(context, 'Payment received. Thank you!');
+      _loadEarnings();
+    }
+  }
+
   Future<void> _toggle(DriverState s) async {
     try {
       if (s.online) {
@@ -98,10 +106,10 @@ class _DriverHomeState extends State<DriverHome> {
       'ADD_VEHICLE' => ('Add your vehicle to start driving', 'We need your vehicle details and licence.', 'Add vehicle', _openProfile),
       'COMMISSION_OWED' => (
           'Pay your Apex fees to drive',
-          'You owe ${cedis(-((s.profile?['walletBalance'] as num?) ?? 0))} from cash trips. '
+          'You owe ${cedis(s.feesOwed)} from cash trips. '
               'The limit is ${cedis(s.profile?['maxDebt'] as num?)}.',
-          'See details',
-          _openEarnings,
+          'Pay now',
+          _payFees,
         ),
       _ => ('Your documents are being reviewed', 'You can go online once Apex verifies your account.', 'Check status',
           () => s.refreshProfile().catchError((Object e) {
