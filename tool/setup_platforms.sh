@@ -53,6 +53,11 @@ if ! grep -q remote-notification "$PLIST"; then
   perl -0pi -e 's#<array><string>location</string></array>#<array><string>location</string><string>remote-notification</string></array>#' "$PLIST"
 fi
 
+if ! grep -q NSCameraUsageDescription "$PLIST"; then
+  # Document photos (licence, Ghana Card, vehicle papers) are taken with the camera or picked from the library.
+  perl -0pi -e 's#<dict>#<dict>\n\t<key>NSCameraUsageDescription</key>\n\t<string>Apex Driver uses the camera to photograph your licence, Ghana Card and vehicle papers.</string>\n\t<key>NSPhotoLibraryUsageDescription</key>\n\t<string>Choose a photo of your documents to send to Apex for checking.</string>#' "$PLIST"
+fi
+
 APPDELEGATE=ios/Runner/AppDelegate.swift
 if ! grep -q GMSServices "$APPDELEGATE"; then
   perl -0pi -e 's#import UIKit#import UIKit\nimport GoogleMaps#; s#(GeneratedPluginRegistrant.register)#GMSServices.provideAPIKey("'"$KEY"'")\n    $1#' "$APPDELEGATE"

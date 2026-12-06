@@ -5,7 +5,8 @@ Flutter app for Apex Ride drivers and couriers. Talks to [Apex-ride-backend](htt
 ## Features
 
 - Phone sign-in (numbers registered as passengers cannot sign in here), with resend and clear messages when a session expires or an account is suspended
-- Vehicle and licence setup; drivers can go online only after Apex verifies them. The home screen shows exactly what is missing (vehicle, verification, or fees owed)
+- Vehicle and licence setup; drivers can go online only after Apex verifies them. The home screen shows exactly what is missing (vehicle, documents, verification, or fees owed)
+- Documents: photo of the licence, Ghana Card, vehicle registration, roadworthy and insurance (with expiry dates) and a profile photo, taken with the camera or chosen from the gallery. Each shows whether it is being checked, approved, rejected (with the reason) or expiring soon. Approval of the last one lets the driver go online; an expired document takes them offline until they upload the renewed one
 - Go online / offline, with GPS streamed every 10 m of movement plus a 4-second heartbeat. Location keeps flowing with the screen off (foreground service on Android, background location on iOS)
 - Picks up where it left off after an app restart: an online driver or a trip in progress resumes GPS automatically
 - Trip offers with a 15-second countdown, sound and vibration: fare, passenger name and rating, stops, distance and time, payment method
@@ -40,7 +41,7 @@ bash tool/setup_platforms.sh YOUR_MAPS_API_KEY
 flutter run --dart-define=API_URL=http://10.0.2.2:3000        # Android emulator
 ```
 
-Demo drivers are seeded by the backend (`+233200000001` to `+233200000007`) and are already verified. A new number signs up as an unverified driver; approve it from the admin dashboard.
+Demo drivers are seeded by the backend (`+233200000001` to `+233200000007`) and are already verified. A new number signs up as an unverified driver: upload the documents in the app, then approve them on the admin site's Verification page.
 
 ## Push notifications
 
