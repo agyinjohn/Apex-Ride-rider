@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/driver_state.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
+import '../widgets/call_sheet.dart';
 import '../widgets/common.dart';
 import 'chat_screen.dart';
 
@@ -164,13 +165,14 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
 
   Future<void> _call(DriverState s) async {
     try {
-      final res = await s.api.post('/trips/${s.trip!.id}/call');
-      final number = res['proxyNumber'] as String?;
-      if (number == null) {
-        if (mounted) showInfo(context, 'Calling is not set up yet on this server');
-        return;
-      }
-      await launchUrl(Uri.parse('tel:$number'));
+      final t = s.trip!;
+      final res = await s.api.post('/trips/${t.id}/call');
+      if (!mounted) return;
+      await showCallSheet(context,
+          name: t.passengerName,
+          number: res['proxyNumber'] as String?,
+          code: res['code'] as String?,
+          onChat: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(trip: t))));
     } catch (e) {
       if (mounted) showError(context, e);
     }
